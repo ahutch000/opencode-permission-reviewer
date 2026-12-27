@@ -21,6 +21,7 @@ import {
   type Fetch,
   genericEndpoint,
   withoutRedirects,
+  withDataCollectionDeny,
   withUserAgent,
 } from "./system-one-endpoint.ts";
 import { withoutKey } from "./system-one-key-scrub.ts";
@@ -65,7 +66,10 @@ function buildClient(
     logLevel: "off",
     timeout: config.timeoutMs,
     retry: { maxRetries: 0 },
-    fetch: withUserAgent(fetchImpl),
+    fetch:
+      baseURL?.includes("openrouter.ai")
+        ? withDataCollectionDeny(withUserAgent(fetchImpl))
+        : withUserAgent(fetchImpl),
   });
 }
 

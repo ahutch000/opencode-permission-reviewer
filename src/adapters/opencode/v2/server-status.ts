@@ -6,7 +6,10 @@ import type {
   RpcRegistration,
 } from "@opencode/plugin/promise/rpc";
 import { panelSettingsOf } from "../../../modules/config/services/panel-settings.ts";
-import { ReviewerRpc } from "../../../modules/status/models/rpc.ts";
+import {
+  GuardModeRpc,
+  ReviewerRpc,
+} from "../../../modules/status/models/rpc.ts";
 import {
   namedReviewer,
   type ReviewUiStatus,
@@ -88,9 +91,73 @@ function statusHandlers(state: ServerState): RpcHandlers<typeof ReviewerRpc> {
   };
 }
 
+// --- Permission Guard fork patch (see ADAPTATIONS.md) ---
+// Per-session Restricted/Unrestricted mode, toggled only by the user via
+// the companion GUI's RPC. In-memory only: the model can never change it,
+// and a reload resets every session to Restricted (the safe default).
+const guardStateMap = ((globalThis as {
+  __permissionGuardState?: Map<string, boolean>;
+}).__permissionGuardState ??= new Map<string, boolean>());
+
+const guardStateKey = (sessionID: unknown): string =>
+  typeof sessionID === "string" && sessionID !== ""
+    ? sessionID.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 128)
+    : "";
+
+/** True when the user marked this session unrestricted in the GUI. */
+export function isGuardUnrestricted(sessionID: string): boolean {
+  return guardStateMap.get(guardStateKey(sessionID)) === true;
+}
+
+const guardInputString = (input: unknown, field: string): string => {
+  const value = (input as Record<string, unknown> | null)?.[field];
+  return typeof value === "string" ? value : "";
+};
+
+function guardModeHandlers(
+  registrationRef: { current?: RpcRegistration<typeof GuardModeRpc> },
+): RpcHandlers<typeof GuardModeRpc> {
+  return {
+    getState: async (input: unknown) => ({
+      unrestricted: isGuardUnrestricted(guardInputString(input, "sessionID")),
+    }),
+    setMode: async (input: unknown) => {
+      const unrestricted =
+        (input as Record<string, unknown> | null)?.unrestricted === true;
+      const key = guardStateKey(guardInputString(input, "sessionID"));
+      if (key) {
+        guardStateMap.set(key, unrestricted);
+        if (guardStateMap.size > 500) {
+          const oldest = guardStateMap.keys().next().value;
+          if (oldest !== undefined) guardStateMap.delete(oldest);
+        }
+      }
+      await registrationRef.current?.events.emit("modeChanged", {
+        sessionID: guardInputString(input, "sessionID"),
+        unrestricted,
+      });
+      return { unrestricted };
+    },
+  };
+}
+
 export async function registerStatusRpc(
   state: ServerState,
 ): Promise<ServerRuntime> {
+  // Fork patch: companion-GUI mode toggle endpoint (see ADAPTATIONS.md).
+  // Registered first: the host keys registrations by protocol id, and the
+  // reviewer's own RPC below must remain the primary registration.
+  try {
+    const guardRef: { current?: RpcRegistration<typeof GuardModeRpc> } = {};
+    const guardRpc = await state.ctx.rpc.register(
+      GuardModeRpc,
+      guardModeHandlers(guardRef),
+    );
+    guardRef.current = guardRpc;
+    state.registrations.push(guardRpc);
+  } catch (error) {
+    state.log("permission-guard RPC registration failed", String(error));
+  }
   const rpc = await state.ctx.rpc.register(ReviewerRpc, statusHandlers(state));
   state.registrations.push(rpc);
   return Object.assign(state, { rpc });

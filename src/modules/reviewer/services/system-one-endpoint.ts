@@ -125,3 +125,32 @@ export const withoutRedirects =
     }
     return response;
   };
+
+/** Fork patch (see ADAPTATIONS.md): OpenRouter requests opt out of data
+ *  retention/training routing. Best-effort body rewrite; any non-JSON or
+ *  provider-carrying body passes through unchanged. */
+export const withDataCollectionDeny =
+  (fetchImpl: Fetch | undefined): Fetch =>
+  (input: string, init?: RequestInit): Promise<Response> => {
+    let next = init;
+    const body = init?.body;
+    if (typeof body === "string") {
+      try {
+        const parsed: unknown = JSON.parse(body);
+        if (
+          parsed !== null &&
+          typeof parsed === "object" &&
+          !Array.isArray(parsed) &&
+          !("provider" in parsed)
+        ) {
+          (parsed as Record<string, unknown>).provider = {
+            data_collection: "deny",
+          };
+          next = { ...init, body: JSON.stringify(parsed) };
+        }
+      } catch {
+        // Not JSON: send unchanged.
+      }
+    }
+    return (fetchImpl ?? globalThis.fetch)(input, next);
+  };

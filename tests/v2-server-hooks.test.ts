@@ -164,7 +164,7 @@ async function expectNoUserMessageLog(harness: ServerFixture): Promise<void> {
   expect(harness.storedKeys()).toEqual([]);
   await harness.dispose();
   // The status RPC, two tool hooks and the permission hook.
-  expect(harness.registrationDisposals()).toBe(4);
+  expect(harness.registrationDisposals()).toBe(5);
 }
 
 test("a user message is stored in an ordinary location", async () => {

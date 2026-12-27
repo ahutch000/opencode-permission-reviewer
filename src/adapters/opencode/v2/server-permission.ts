@@ -16,7 +16,11 @@ import type { AuditScope } from "./server-audit.ts";
 import { settleOwnQuestion } from "./server-brake-registry.ts";
 import { runReview } from "./server-review-run.ts";
 import type { PendingReview, ReviewRun } from "./server-state.ts";
-import { notify, type ServerRuntime } from "./server-status.ts";
+import {
+  isGuardUnrestricted,
+  notify,
+  type ServerRuntime,
+} from "./server-status.ts";
 
 const MAX_PENDING_REVIEWS = 32;
 
@@ -136,6 +140,13 @@ async function evaluatePermission(
   // Before the effect check: the brake's own question can arrive as allow.
   if (settleOwnQuestion(server, input)) return;
   if (input.effect !== "ask") return;
+  // Fork patch (see ADAPTATIONS.md): a session the USER marked
+  // unrestricted in the GUI is allowed without review. Static config
+  // denies never reach here (their effect is "deny", not "ask").
+  if (isGuardUnrestricted(input.sessionID)) {
+    input.effect = "allow";
+    return;
+  }
   if (refusedUnavailable(server, input)) return;
   if (server.requests.size >= MAX_PENDING_REVIEWS) {
     refuseOverload(server, input);
