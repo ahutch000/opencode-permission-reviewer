@@ -130,3 +130,53 @@ test("guard mode expires to review after GUARD_MODE_EXPIRY_MS and logs it", asyn
     await harness.cleanup();
   }
 });
+// Fork patch (see ADAPTATIONS.md): grey-zone GitHub MCP actions are
+// forced into the review pipeline even when the host default effect is
+// allow; read-only GitHub actions stay allowed without review; a
+// static deny always wins over the force.
+test("grey GitHub MCP action is forced into review despite allow effect", async () => {
+  const harness = await fixture();
+  try {
+    const input = {
+      ...harness.input(),
+      action: "github_create_or_update_file",
+      effect: "allow" as const,
+    };
+    await harness.evaluate(input);
+    expect(harness.reviews()).toBe(1);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test("read-only GitHub MCP action stays allowed without review", async () => {
+  const harness = await fixture();
+  try {
+    const input = {
+      ...harness.input(),
+      action: "github_search_code",
+      effect: "allow" as const,
+    };
+    await harness.evaluate(input);
+    expect(input.effect).toBe("allow");
+    expect(harness.reviews()).toBe(0);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test("static deny wins over the GitHub grey-zone force", async () => {
+  const harness = await fixture();
+  try {
+    const input = {
+      ...harness.input(),
+      action: "github_delete_repository",
+      effect: "deny" as const,
+    };
+    await harness.evaluate(input);
+    expect(input.effect).toBe("deny");
+    expect(harness.reviews()).toBe(0);
+  } finally {
+    await harness.cleanup();
+  }
+});

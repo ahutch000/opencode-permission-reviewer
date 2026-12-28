@@ -147,6 +147,36 @@ function startReview(
 
 const ISOLATED_EXTRA_ROOTS = ["/tmp/opencode"];
 
+/** Fork patch (see ADAPTATIONS.md): mutating GitHub MCP tools always
+ *  go through the review pipeline. The host degrades static "ask" rules
+ *  for MCP actions to allow, so evaluatePermission forces "ask" for
+ *  these actions; the reviewer judges them with the conversation
+ *  transcript as intent context. Read-only GitHub tools are untouched
+ *  (always allowed), and a static deny always wins over this force. */
+const GREY_GITHUB_ACTIONS: ReadonlySet<string> = new Set([
+  "github_add_comment_to_pending_review",
+  "github_add_issue_comment",
+  "github_add_reply_to_pull_request_comment",
+  "github_create_branch",
+  "github_create_or_update_file",
+  "github_create_pull_request",
+  "github_create_repository",
+  "github_delete_file",
+  "github_delete_repository",
+  "github_fork_repository",
+  "github_issue_write",
+  "github_merge_pull_request",
+  "github_pull_request_review_write",
+  "github_push_files",
+  "github_request_copilot_review",
+  "github_run_secret_scanning",
+  "github_sub_issue_write",
+  "github_update_issue_comment",
+  "github_update_issue_status",
+  "github_update_pull_request",
+  "github_update_pull_request_branch",
+]);
+
 /** True when the candidate's REAL path (symlinks resolved on the
  *  deepest existing ancestor, remainder re-appended) stays inside one of
  *  the roots (roots themselves realpath'd). Unresolvable -> false. */
@@ -262,6 +292,13 @@ async function evaluatePermission(
 ): Promise<void> {
   // Before the effect check: the brake's own question can arrive as allow.
   if (settleOwnQuestion(server, input)) return;
+  // Fork patch (see ADAPTATIONS.md): force grey-zone GitHub MCP actions
+  // into the review pipeline (see GREY_GITHUB_ACTIONS). A static deny
+  // is never softened; in unrestricted sessions the bypass below still
+  // allows, matching unrestricted semantics.
+  if (input.effect !== "deny" && GREY_GITHUB_ACTIONS.has(input.action)) {
+    input.effect = "ask";
+  }
   // Emergency brake before any bypass allowance: unrestricted and isolated
   // sessions allow without review, so the brake must refuse what it refuses
   // there too. Static denies (effect "deny") are not touched here; the flow
