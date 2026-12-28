@@ -492,3 +492,34 @@ no prompt; LICENSE webfetch silent allow.
   fails. Reasoning models (deepseek-v4.1-flash, nemotron-lightning)
   empirically break the framework's strict verdict parser — do not
   use them for escalation.
+
+## 13. GitHub MCP grey-zone policy (2026-12-28)
+
+- Finding: MCP tool calls default-allow and never reached the reviewer; static
+  `ask` rules for MCP actions are silently degraded to allow by the host
+  (upstream issue), while `deny` rules DO apply (action name `github_<tool>`).
+- Fork patch (commit f225ca6): `GREY_GITHUB_ACTIONS` — the 21 mutating
+  `github_*` tools (create/update/delete/merge/push/fork/review-write/
+  secret-scanning) — are forced to `effect: "ask"` inside
+  `evaluatePermission` right after `settleOwnQuestion`, unless a static deny
+  already applies. They then go through the normal pipeline with framework
+  transcript evidence (intent context). Read-only tools (26) are untouched;
+  the config adds explicit allow rules for them.
+- Live proof: `github_create_branch` on the fork was reviewed autonomously
+  (liquid escalated, DeepSeek allowed; audit 2026-12-28T10:12:05Z). A later
+  cleanup `git push --delete` was denied in Review (reasoning-required) and
+  completed only after the user flipped the session to Unrestricted —
+  demonstrating the mode semantics (the bypass applies to grey GitHub tools
+  too). "Unrestricted still reviewing" reports traced to flips applied to a
+  different window/session ID or before a service restart (memory state
+  resets on restart; 30-minute expiry). Verification method: audit line-count
+  delta around a probe command.
+- Config batch the same day: `systemOneProvider.apiKeyFile` set (key file
+  created by the user via `getpass`, mode 0600; the env key is retained for
+  agent/escalation-chat auth), and `escalationReviewer` switched to
+  `openrouter/mistralai/mistral-nemo:tee` variant `low` ($0.03/$0.03 per Mtok,
+  single Chutes TEE endpoint; the variant body injects
+  `provider:{data_collection:'deny'}`). Live verification of both is pending
+  the first post-restart Review-mode calls.
+- GUI: the deployed copy still predates the expiry-toast/scoping fixes
+  (hash mismatch noted 2026-12-28); the user `cp` + re-approve is pending.
