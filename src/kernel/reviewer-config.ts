@@ -100,6 +100,8 @@ export interface SystemOneProviderConfig {
   baseURL?: string;
   /** Name of the environment variable that holds the key; the key itself is never stored. */
   apiKeyEnv?: string;
+  /** Path to a file that holds the key (regular file, mode 0600 off Windows); the key itself is never stored. */
+  apiKeyFile?: string;
   /** Allow plain http to a non-loopback host. Set only when true. */
   allowInsecureHTTP?: true;
 }

@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { reviewConfigHash } from "../src/adapters/opencode/v2/review-config.ts";
@@ -637,6 +638,7 @@ const VALID: Record<string, unknown> = {
     modelIDs: ["m"],
     baseURL: "http://a.example.com",
     apiKeyEnv: "A_KEY",
+    apiKeyFile: "~/key",
     allowInsecureHTTP: true,
   },
   emergencyBrake: {
@@ -699,8 +701,24 @@ describe("a valid config loads exactly as without the check", () => {
     expect(warnings).toEqual([]);
     expect(config.configWarnings).toBeUndefined();
     expect(config.configDegraded).toBeUndefined();
+    const systemOneProvider = VALID.systemOneProvider as Record<string, unknown>;
     expect(config).toMatchObject(
-      JSON.parse(JSON.stringify({ ...VALID, $schema: undefined })),
+      JSON.parse(
+        JSON.stringify({
+          ...VALID,
+          $schema: undefined,
+          systemOneProvider: {
+            ...systemOneProvider,
+            // FORK: the loader expands a leading "~/" (e.g. "~/key" →
+            // "${homedir}/key") when the config is loaded, so the loaded value
+            // is the expanded path, not the raw fixture value.
+            apiKeyFile:
+              systemOneProvider.apiKeyFile === "~/key"
+                ? `${homedir()}/key`
+                : systemOneProvider.apiKeyFile,
+          },
+        }),
+      ),
     );
   });
 

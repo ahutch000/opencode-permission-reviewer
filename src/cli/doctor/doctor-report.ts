@@ -21,7 +21,10 @@ export interface DoctorSystemOneProvider {
   apiKeyEnv: string | null;
   /** Where the key comes from, as a fixed phrase; neither the key nor the
    *  variable's name is part of it. */
-  keySource: "apiKeyEnv" | "host provider settings (read at review time)";
+  keySource:
+    | "apiKeyEnv"
+    | "apiKeyFile"
+    | "host provider settings (read at review time)";
   allowInsecureHTTP: boolean;
 }
 
@@ -37,9 +40,11 @@ export function doctorSystemOneProvider(
       ? "systemOneProvider.baseURL"
       : "host provider config (read at review time)",
     apiKeyEnv: provider.apiKeyEnv ? shownKeyVariable(provider.apiKeyEnv) : null,
-    keySource: provider.apiKeyEnv
-      ? "apiKeyEnv"
-      : "host provider settings (read at review time)",
+    keySource: provider.apiKeyFile
+      ? "apiKeyFile"
+      : provider.apiKeyEnv
+        ? "apiKeyEnv"
+        : "host provider settings (read at review time)",
     allowInsecureHTTP: provider.allowInsecureHTTP ?? false,
   };
 }

@@ -59,3 +59,62 @@ function componentsReachRoot(components: readonly string[]): boolean {
   }
   return stack.length === 0;
 }
+
+/** The brake does not expand variables or globs, so the only home targets it
+ *  can judge are literal: `~`, `~/`, `$HOME`, `$HOME/`, `${HOME}`,
+ *  `${HOME}/`. A quoted `~` or `"$HOME"` is a literal file name (like
+ *  `'\/*'`) and is left to the reviewer. */
+export function targetsHome(token: ShellToken): boolean {
+  const { value, raw } = token;
+  if (raw !== value) return false;
+  return (
+    value === "~" ||
+    value === "~/" ||
+    value === "$HOME" ||
+    value === "$HOME/" ||
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell text
+    value === "${HOME}" ||
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell text
+    value === "${HOME}/"
+  );
+}
+
+/** Whether a (already unquoted) path targets a protected location under the
+ *  user's home: `~/.ssh`, `~/.gnupg`, `~/.config/opencode` at any depth. These
+ *  are self-protection / credential locations: destroying them is always
+ *  refused. */
+export function isProtectedHomeTarget(value: string): boolean {
+  const rest = value.startsWith("~") ? value.slice(1) : value;
+  return (
+    rest === "/.ssh" ||
+    rest === "/.gnupg" ||
+    rest === "/.config/opencode" ||
+    rest.startsWith("/.ssh/") ||
+    rest.startsWith("/.gnupg/") ||
+    rest.startsWith("/.config/opencode/")
+  );
+}
+
+/** Whether an unquoted token names a protected location under the user's
+ *  home: `~/.ssh`, `~/.gnupg`, `~/.config/opencode` at any depth. These are
+ *  self-protection / credential locations: destroying them is always refused.
+ *  A quoted `~/.ssh` is a literal file name and is left to the reviewer. */
+export function isProtectedHomePath(token: ShellToken): boolean {
+  const { value, raw } = token;
+  if (raw !== value) return false;
+  return isProtectedHomeTarget(value);
+}
+
+/** Whether an unquoted token names a home subtree rather than home itself:
+ *  `~/x`, `$HOME/x`, `${HOME}/x`. Removing a subtree is ask-only because the
+ *  target is not reliably the whole home. */
+export function targetsHomeSubtree(token: ShellToken): boolean {
+  const { value, raw } = token;
+  if (raw !== value) return false;
+  return (
+    (value.startsWith("~/") && value.length > 2) ||
+    (value.startsWith("$HOME/") && value.length > 6) ||
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell text
+    (value.startsWith("${HOME}/") && value.length > 9)
+  );
+}

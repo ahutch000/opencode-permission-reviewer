@@ -1,5 +1,8 @@
 // The trusted `systemOneProvider` setting: shape, base-URL rule and warnings.
 // Reads no environment variable: `apiKeyEnv` is a name, never resolved here.
+// `apiKeyFile` is a path, never a key; a leading `~/` is expanded here so the
+// resolved config always names an absolute file.
+import { homedir } from "node:os";
 import type { SystemOneProviderConfig } from "../../../kernel/reviewer-config.ts";
 import { isRecord } from "../../../utils/is-record.ts";
 import { quotedTrustedName } from "./setting-name.ts";
@@ -10,6 +13,7 @@ export const SYSTEM_ONE_PROVIDER_KEYS = [
   "modelIDs",
   "baseURL",
   "apiKeyEnv",
+  "apiKeyFile",
   "allowInsecureHTTP",
 ] as const;
 
@@ -89,18 +93,34 @@ const apiKeyEnvIssue = (apiKeyEnv: unknown): string | undefined => {
     return "systemOneProvider.apiKeyEnv looks like an API key, not the name of an environment variable";
 };
 
+/** Never echoes the value: a key pasted in place of a path must not be shown. */
+const apiKeyFileIssue = (apiKeyFile: unknown): string | undefined => {
+  if (apiKeyFile === undefined) return;
+  if (typeof apiKeyFile !== "string" || apiKeyFile.trim() === "")
+    return "systemOneProvider.apiKeyFile must be the path to a file that holds the API key";
+  if (
+    Object.values(SYSTEM_ONE_PROVIDERS).some((provider) =>
+      provider.keyShape?.pattern.test(apiKeyFile),
+    )
+  )
+    return "systemOneProvider.apiKeyFile looks like an API key, not a file path";
+  return undefined;
+};
+
 export const systemOneProviderIssue = (value: unknown): string | undefined => {
   if (!isRecord(value)) return "systemOneProvider must be an object";
   for (const key of Object.keys(value))
     if (!(SYSTEM_ONE_PROVIDER_KEYS as readonly string[]).includes(key))
       return `systemOneProvider has an unknown key ${quotedTrustedName(key)}`;
-  const { providerID, apiKeyEnv, allowInsecureHTTP } = value;
+  const { providerID, apiKeyEnv, apiKeyFile, allowInsecureHTTP } = value;
   if (typeof providerID !== "string" || !PROVIDER_ID.test(providerID))
     return "systemOneProvider.providerID must be a string of letters, digits, '.', '_' and '-', not starting with '.'";
   if (allowInsecureHTTP !== undefined && typeof allowInsecureHTTP !== "boolean")
     return "systemOneProvider.allowInsecureHTTP must be a boolean";
   const keyEnvIssue = apiKeyEnvIssue(apiKeyEnv);
   if (keyEnvIssue !== undefined) return keyEnvIssue;
+  const keyFileIssue = apiKeyFileIssue(apiKeyFile);
+  if (keyFileIssue !== undefined) return keyFileIssue;
   return (
     modelIDsIssue(value.modelIDs) ??
     baseURLIssue(value.baseURL, allowInsecureHTTP === true)
@@ -127,6 +147,15 @@ export const resolveSystemOneProvider = (
   }
   if (value.apiKeyEnv !== undefined)
     provider.apiKeyEnv = value.apiKeyEnv as string;
+  if (value.apiKeyFile !== undefined) {
+    const apiKeyFile = value.apiKeyFile as string;
+    provider.apiKeyFile =
+      apiKeyFile === "~" && homedir() !== undefined
+        ? homedir()
+        : apiKeyFile.startsWith("~/") && homedir() !== undefined
+          ? `${homedir()}${apiKeyFile.slice(1)}`
+          : apiKeyFile;
+  }
   if (allowInsecureHTTP) provider.allowInsecureHTTP = true;
   return provider;
 };

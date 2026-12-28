@@ -4,23 +4,35 @@
 // review, and the brake's question if it raised one, has ended. The plugin's
 // own question is settled first.
 import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { PermissionEvaluation } from "@opencode/plugin/promise/permission";
+import type { PermissionRequest } from "../../../kernel/permission-request.ts";
 import type { ReviewerConfig } from "../../../kernel/reviewer-config.ts";
 import type { ReviewAuditRecord } from "../../../modules/audit/models/audit-record.ts";
 import { withBrakeForHost } from "../../../modules/config/models/config-emergency-brake.ts";
 import { applyLive } from "../../../modules/config/models/live-keys.ts";
 import { reviewBudgetMs } from "../../../modules/config/services/config.ts";
 import { ReviewAttempt } from "../../../modules/review/services/review-attempt.ts";
+import {
+  type BrakeFinding,
+  brakeFinding,
+} from "../../../modules/analysis/brake/brake-finding.ts";
 import { reviewConfig, reviewConfigHash } from "./review-config.ts";
 import type { AuditScope } from "./server-audit.ts";
 import { settleOwnQuestion } from "./server-brake-registry.ts";
 import { runReview } from "./server-review-run.ts";
 import type { PendingReview, ReviewRun } from "./server-state.ts";
 import {
+  guardMode,
+  isGuardIsolated,
   isGuardUnrestricted,
   notify,
   type ServerRuntime,
 } from "./server-status.ts";
+import { exactToolInput } from "./server-events.ts";
+import { normalizeV2Permission } from "./permission-codec.ts";
 
 const MAX_PENDING_REVIEWS = 32;
 
@@ -133,12 +145,157 @@ function startReview(
   return work.then(() => run.question);
 }
 
+const ISOLATED_EXTRA_ROOTS = ["/tmp/opencode"];
+
+/** True when the candidate's REAL path (symlinks resolved on the
+ *  deepest existing ancestor, remainder re-appended) stays inside one of
+ *  the roots (roots themselves realpath'd). Unresolvable -> false. */
+function realpathConfined(candidate: string, roots: string[]): boolean {
+  let current = candidate;
+  const rest: string[] = [];
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    rest.unshift(basename(current));
+    current = parent;
+  }
+  let real: string;
+  try {
+    real = realpathSync(current);
+  } catch {
+    return false;
+  }
+  const resolved = resolve(rest.length ? join(real, ...rest) : real);
+  return roots.some((root) => {
+    let realRoot = root;
+    try {
+      realRoot = realpathSync(root);
+    } catch {
+      // Root does not exist (yet): fall back to its lexical form.
+    }
+    return resolved === realRoot || resolved.startsWith(realRoot + "/");
+  });
+}
+
+/** Confines resources to the project directory plus the agent scratch
+ *  dir, by REAL path (a symlink inside the roots pointing outside does
+ *  not pass). Patterns count by their literal prefix before the first
+ *  wildcard; a bare "*" confines nothing and is never allowed through. */
+function isolatedResourcesConfined(
+  resources: ReadonlyArray<string>,
+  directory: string,
+): boolean {
+  if (!Array.isArray(resources)) return false;
+  const roots = [directory, ...ISOLATED_EXTRA_ROOTS].map((root) =>
+    root.replace(/\/+$/, ""),
+  );
+  const home = homedir();
+  return resources.every((resource) => {
+    const candidate = resource.split("*")[0] ?? "";
+    if (candidate === "") return false;
+    let absolute = candidate;
+    if (candidate.startsWith("~/")) absolute = join(home, candidate.slice(2));
+    else if (candidate === "~") absolute = home;
+    else if (!isAbsolute(candidate)) absolute = join(directory, candidate);
+    return realpathConfined(resolve(absolute), roots);
+  });
+}
+
+/** The pending request of `input`, normalized exactly as a review would
+ *  normalize it, without the review's side effects or its size limit.
+ *  Undefined when it cannot be built. */
+function normalizedRequest(
+  server: ServerRuntime,
+  input: PermissionEvaluation,
+): PermissionRequest | undefined {
+  try {
+    const exact = exactToolInput(server, input);
+    return normalizeV2Permission(
+      input,
+      {
+        reviewID: randomUUID(),
+        generation: server.generation,
+        directory: server.directory,
+        hostVersion: server.ctx.app.version,
+      },
+      exact,
+    ).request;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Emergency brake for a session that would bypass review (unrestricted or
+ *  isolated). Returns true when it denied `input`. Never throws: a
+ *  normalization or brake failure fails closed with a clear deny. Non-shell
+ *  requests return no finding naturally. */
+function brakeBeforeBypass(
+  server: ServerRuntime,
+  input: PermissionEvaluation,
+): boolean {
+  const request = normalizedRequest(server, input);
+  if (request === undefined) {
+    input.effect = "deny";
+    input.message = "Emergency brake could not evaluate the request";
+    return true;
+  }
+  let finding: BrakeFinding | undefined;
+  try {
+    const { config } = buildReviewConfig(server);
+    finding = brakeFinding(request, config.emergencyBrake);
+  } catch {
+    input.effect = "deny";
+    input.message = "Emergency brake check failed";
+    return true;
+  }
+  if (finding !== undefined) {
+    input.effect = "deny";
+    input.message = finding.reason;
+    return true;
+  }
+  return false;
+}
+
 async function evaluatePermission(
   server: ServerRuntime,
   input: PermissionEvaluation,
 ): Promise<void> {
   // Before the effect check: the brake's own question can arrive as allow.
   if (settleOwnQuestion(server, input)) return;
+  // Emergency brake before any bypass allowance: unrestricted and isolated
+  // sessions allow without review, so the brake must refuse what it refuses
+  // there too. Static denies (effect "deny") are not touched here; the flow
+  // below leaves them deny with their original message.
+  const isBypass =
+    guardMode(input.sessionID) === "unrestricted" ||
+    guardMode(input.sessionID) === "isolated";
+  if (input.effect === "ask" && isBypass && brakeBeforeBypass(server, input))
+    return;
+  // Fork patch (see ADAPTATIONS.md): an isolated session confines file
+  // access to the project directory and /tmp/opencode, and lets shell
+  // commands run only through the bwrap wrapper (execute.before hook).
+  // Static denies are never overridden.
+  if (isGuardIsolated(input.sessionID)) {
+    const action = input.action.toLowerCase();
+    if (action === "shell") {
+      if (input.effect !== "deny") input.effect = "allow";
+      return;
+    }
+    if (
+      action === "read" ||
+      action === "edit" ||
+      action === "external_directory"
+    ) {
+      if (isolatedResourcesConfined(input.resources, server.directory)) {
+        if (input.effect !== "deny") input.effect = "allow";
+      } else {
+        input.effect = "deny";
+        input.message =
+          "Isolated mode: access is confined to the project directory and /tmp/opencode";
+      }
+      return;
+    }
+  }
   if (input.effect !== "ask") return;
   // Fork patch (see ADAPTATIONS.md): a session the USER marked
   // unrestricted in the GUI is allowed without review. Static config

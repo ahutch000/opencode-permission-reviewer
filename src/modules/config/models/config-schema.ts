@@ -62,6 +62,10 @@ const SYSTEM_ONE_PROVIDER: ShapeOf<SystemOneProviderConfig> = {
     .string()
     .optional()
     .describe("Name of the environment variable that holds the key"),
+  apiKeyFile: z
+    .string()
+    .optional()
+    .describe("Path to a file (owner-only, 0600 off Windows) that holds the API key"),
   allowInsecureHTTP: flag("Allow plain http to a host other than localhost"),
 };
 

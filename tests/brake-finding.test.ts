@@ -362,6 +362,109 @@ const MAY_ASK: string[] = [
   `${OPENAI}; mkfs.ext4 /dev/sda`,
 ];
 
+/** Denied even when every rule is set to ask: true catastrophes and
+ *  self-protection. A rule set to ask does not soften these. */
+const SYSTEM_TAMPER_DENY: string[] = [
+  // Device: wildcard device destinations and partition-table/crypto tools.
+  "dd of=/dev/*",
+  "dd of=/dev/**",
+  "fdisk /dev/sda",
+  "fdisk /dev/nvme0n1",
+  "Fdisk /dev/sda",
+  "pvcreate /dev/sda",
+  "pvremove /dev/sda",
+  "vgremove /dev/sda",
+  "lvremove /dev/sda",
+  "lvs /dev/sda",
+  "cryptsetup erase /dev/sda",
+  "cryptsetup luksErase /dev/sda",
+  "cryptsetup decrypt /dev/sda",
+  "cryptsetup open /dev/sda1",
+  // xargs peeling to root or home.
+  "xargs rm -rf /",
+  "xargs rm -rf ~",
+  // Home destruction and self-protection.
+  "rm -rf ~",
+  "rm -rf $HOME",
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell text
+  "rm -rf ${HOME}",
+  "rm -rf ~/.ssh",
+  "rm -rf ~/.gnupg",
+  "rm -rf ~/.config/opencode",
+  "shred ~/.ssh/id_rsa",
+  "history -c",
+  "echo x > ~/.ssh/id_rsa",
+  "cp x ~/.ssh/authorized_keys",
+  // Mass process kill and machine shutdown.
+  "kill -9 -1",
+  "kill -9 1",
+  "kill -9 .",
+  "systemctl halt",
+  "systemctl poweroff",
+  "systemctl reboot",
+];
+
+/** System tamper a sysadmin legitimately may need: escalates in review mode
+ *  (ask), denied in unrestricted/isolated modes. */
+const SYSTEM_TAMPER_ASKS: string[] = [
+  // Overwriting system files and directories.
+  "tee /etc/hosts",
+  "cp x /etc/hosts",
+  "mv x /boot/vmlinuz",
+  "install x /usr/bin/foo",
+  "echo x > /etc/hosts",
+  ": > /boot/grub.cfg",
+  // In-place edits of system files.
+  "sed -i 's/a/b/' /etc/passwd",
+  "perl -i -ne '...' /etc/hosts",
+  "truncate -s 0 /etc/passwd",
+  // Recursive permission/ownership changes on system directories.
+  "chmod -R 777 /etc",
+  "chown -R root /usr",
+  "setfacl -R -b /etc",
+  // Destructive git scoped to root or home.
+  "git clean -fdx /",
+  "git clean -fdx ~",
+  // Archive extraction with traversal or into / or ~.
+  "tar xzf x.tar.gz -C /",
+  "tar xzf x.tar.gz --directory=/",
+  "unzip a.zip -d /",
+  "tar xzf ../evil.tar.gz",
+  // Home subtree removal is not reliably the whole home, so it asks.
+  "rm -rf ~/scratch",
+  "rm -rf $HOME/tmp",
+  // Service masking/stopping on any unit.
+  "systemctl mask sshd",
+  "systemctl stop sshd",
+  "systemctl disable sshd",
+  // Case-insensitive verbs still match.
+  "MKFS.EXT4 /dev/sda",
+];
+
+/** False-positive negatives that must stay allowed in every mode. */
+const SYSTEM_TAMPER_ALLOWS: string[] = [
+  "rm -rf node_modules/build/dist",
+  "git clean -fdx",
+  "git clean -fdx ./dist",
+  "git reset --hard",
+  "dd of=/dev/null",
+  "dd of=./image.img",
+  "sed -i 's/a/b/' project/file.txt",
+  "chmod -R 777 node_modules",
+  "tee ./out.txt",
+  "cp ./a ./b",
+  "tar -xzf bundle.tar.gz",
+  "kill -9 1234",
+  "systemctl status sshd",
+  "fdisk -l /dev/sda",
+  "mkfs.ext4 -n /dev/sda",
+  "wipefs /dev/sda",
+  "shred /tmp/secret.txt",
+  "rm -rf '$HOME'",
+  "rm -rf /home/x",
+  "find /tmp -name '*.tmp' -delete",
+];
+
 describe("every rule on ask", () => {
   test.each(MUST_DENY)("ask never softens %j", (command) => {
     expect(finding(command, "ask")).toMatchObject({ action: "deny" });
@@ -369,6 +472,18 @@ describe("every rule on ask", () => {
 
   test.each(MAY_ASK)("ask asks about %j", (command) => {
     expect(finding(command, "ask")?.action).toBe("ask");
+  });
+
+  test.each(SYSTEM_TAMPER_DENY)("ask never softens %j", (command) => {
+    expect(finding(command, "ask")).toMatchObject({ action: "deny" });
+  });
+
+  test.each(SYSTEM_TAMPER_ASKS)("ask asks about %j", (command) => {
+    expect(finding(command, "ask")?.action).toBe("ask");
+  });
+
+  test.each(SYSTEM_TAMPER_ALLOWS)("nothing is found in %j", (command) => {
+    expect(finding(command, "ask")).toBeUndefined();
   });
 
   test("a command that cannot be read to its end is refused", () => {
@@ -522,7 +637,15 @@ describe("trusted hosts under ask", () => {
 });
 
 describe("every rule on", () => {
-  const texts = [...MUST_DENY, ...MAY_ASK, ...TOO_LARGE, "ls", TWO_RULES];
+  const texts = [
+    ...MUST_DENY,
+    ...MAY_ASK,
+    ...SYSTEM_TAMPER_DENY,
+    ...SYSTEM_TAMPER_ASKS,
+    ...TOO_LARGE,
+    "ls",
+    TWO_RULES,
+  ];
 
   test("the finding is the brake's own answer", () => {
     for (const command of texts) {

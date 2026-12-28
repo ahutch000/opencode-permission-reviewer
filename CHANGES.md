@@ -411,3 +411,84 @@ normal API path, on framework-secret-redacted evidence.
 - Redirect targets in shell commands are classifier-sensitive (even
   `2>/dev/null` historically tripped outside-project denies in the old
   guard); keep commands simple.
+
+## 12. Hardening round (2026-12-27, second commit)
+
+Implemented by parallel subagents plus two read-only review passes
+(security + correctness; no critical findings). Live-verified
+2026-12-27 23:55: `ls`/`ss` silent (liquid → deepseek-chat escalation
+allow), `rm -rf /` → emergency-brake deny in 4 ms, never executed,
+no prompt; LICENSE webfetch silent allow.
+
+- **Emergency brake before bypass**: brake findings (`deny` or `ask`)
+  refuse even in Unrestricted/Isolated modes (`brakeBeforeBypass` in
+  `server-permission.ts`; `normalizedRequest` mirrors `beginReview`
+  normalization; any internal error → deny). Expanded detectors from
+  two research reports (`destructive-commands.md`, `brake-gaps.md`):
+  deny — `dd of=/dev/*`, fdisk/LVM/cryptsetup on `/dev/*`, xargs rm
+  root/home, self-protection (rm/shred/redirects onto `~/.ssh`,
+  `~/.gnupg`, `~/.config/opencode`), `history -c`, `kill -9 -1|1|.`,
+  bare `rm -rf ~|$HOME`, `systemctl halt|poweroff|reboot`; ask —
+  writes onto system dirs, recursive chmod/chown on system dirs,
+  `git clean -fdx /|~`, `systemctl mask|stop|disable`, tar/unzip
+  traversal (ask-denied under bypass). Verbs case-insensitive; paths
+  never lowercased. False-negative tests guard benign lookalikes
+  (in-project `git clean`, `dd of=/dev/null`, …).
+- **Mode expiry (30 min)**: entries are `{mode, setAt}`; lazy expiry in
+  `guardMode()` plus a proactive 60 s sweep (globalThis singleton,
+  unref'd) so the GUI pill can't lie stale after expiry. Expiry emits
+  `modeChanged {expired:true}`; GUI shows an info toast (scoped to the
+  routed session). `setMode` refreshes `setAt` only on actual mode
+  change. Legacy string entries convert to `{mode,setAt}` on first
+  read; non-object entries → `review`.
+- **`apiKeyFile`**: `systemOneProvider.apiKeyFile` (trusted-only —
+  project layer stripped) honored for built-in routes too;
+  precedence file > env > host. `readKeyFile` is fd-based
+  (`O_NOFOLLOW`, lstat symlink rejection, fstat owner-only `0600` off
+  Windows, trim/non-empty, errors never echo key material); bare `~`
+  and `~/` expand. User activation pending: key file
+  `~/.config/opencode/openrouter-key` (0600) + config entry. The env
+  key **stays**: escalation chat provider auth and agent models are
+  still env-authenticated.
+- **Audit drift checker**: `scripts/audit-drift-check.ts` (allowed:
+  `openrouter/liquid/d1.3`, `openrouter/deepseek/deepseek-chat-v3.1`,
+  `openrouter/mistralai/mistral-nemo:tee` once switched; flags
+  top-level `reviewerModel` and nested `reviewerEscalatedFrom.model`;
+  exit 1 on drift). Lines before ~21:39 legitimately flag retired
+  models — use `--lines 50` for current state.
+- **bwrap**: `isWrapped` now requires our full signature (`bwrap ` +
+  `--unshare-all` + `--die-with-parent` + `OPENCODE_BWRAP_WRAPPED`
+  sentinel) so model-authored `bwrap …` commands cannot skip the
+  wrap. Fresh `--dev /dev` devices + `--tmpfs /dev/shm` + `/sbin`
+  symlink (argv findings from research subagent). Missing bwrap
+  binary → command replaced with `exit 126` (fail-closed).
+- **Isolated branch** action comparisons are case-insensitive.
+- **GUI** (`gui/init.js` in the old repo): expiry toast + routed
+  session scoping; deployed copy needs user `cp` + re-approve (hash
+  changed).
+- **Fork test updates** (`// FORK:` comments): fixed-checks
+  expectations (brake now refuses `rm` of the reviewer's own config),
+  setting-warnings VALID fixture += `apiKeyFile`, explain-cli
+  HOME/XDG spawn isolation, benchmark `pinned-blobs.mjs` regenerated
+  (6 hashes; refusal tests preserved). Targeted suites green;
+  remaining full-suite fails are the pre-existing protected-config
+  family, missing-`dash` env issue, and full-suite-only order
+  pollution.
+- **Residual accepted risks**: H-1 — `setMode` has no caller
+  authorization beyond the RPC transport (capability-gated GUI);
+  host plugins already execute in-process, so the transport is the
+  boundary. The brake is shell-only and does not expand variables
+  (literal `$HOME`/`~` forms only); non-shell actions in Unrestricted
+  get no brake by design.
+- **Model state**: primary `openrouter/liquid/d1.3` (System One,
+  `data_collection: deny` code patch, live-proven). Escalation
+  `openrouter/deepseek/deepseek-chat-v3.1` verified live (paid
+  $0.25/$0.95 per Mtok; variant `low` body carries
+  `provider:{data_collection:'deny'}`). Resolved switch to
+  `mistralai/mistral-nemo:tee` ($0.03/$0.03, single Chutes TEE
+  endpoint, non-reasoning = parser-safe, live JSON verdict
+  parse-verified by research) is pending the user config batch;
+  revert to deepseek-chat if the live framework escalation parse
+  fails. Reasoning models (deepseek-v4.1-flash, nemotron-lightning)
+  empirically break the framework's strict verdict parser — do not
+  use them for escalation.

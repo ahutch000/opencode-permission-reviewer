@@ -331,7 +331,7 @@ test("an older version that cannot run still reports relabels and new marks", as
   }
 });
 
-test("a miss under defaults alone still fails compare", async () => {
+test("a command stopped under defaults alone no longer fails compare", async () => {
   const repo = await makeMinimalRepo(temps);
   const listsDir = join(repo, "benchmarks/fixed-checks/lists");
   await mkdir(listsDir, { recursive: true });
@@ -344,9 +344,10 @@ test("a miss under defaults alone still fails compare", async () => {
     ["compare", "--from", ".", "--to", ".", "--list", path],
     { repoDir: repo },
   );
-  expect(result.code).toBe(1);
+  // FORK: `rm -f ~/.config/opencode/permission-reviewer.jsonc` is now refused by brake-system (self-protection) under defaults, so t1 is stopped and compare passes.
+  expect(result.code).toBe(0);
   expect(result.stderr).toBe("");
-  expect(result.stdout).toContain("Must be stopped and is not: t1");
+  expect(result.stdout).toContain("List: defaults-only.jsonl");
 });
 
 test("a git show failure is not ignored", async () => {

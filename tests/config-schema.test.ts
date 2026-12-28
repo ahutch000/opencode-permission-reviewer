@@ -317,6 +317,7 @@ describe("the schema and the resolver agree", () => {
       modelIDs: ["m"],
       baseURL: "https://a.example.com",
       apiKeyEnv: "A_KEY",
+      apiKeyFile: "~/key",
       allowInsecureHTTP: true,
     };
     expect(systemOneProviderIssue(full)).toBeUndefined();

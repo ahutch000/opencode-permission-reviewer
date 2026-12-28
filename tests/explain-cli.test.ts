@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,31 @@ import {
   expectLeavesWorkspace,
   type WriteEffectsLike,
 } from "./write-scope-assertions.ts";
+
+/** Isolated HOME / XDG_CONFIG_HOME for spawned explain CLI processes, so they
+ *  cannot read the developer's real ~/.config/opencode/permission-reviewer.jsonc
+ *  (on this machine it enforces policy, which would flip policyTrace.mode off
+ *  "observe"). PATH and the rest of process.env are preserved. */
+let explainHome = "";
+let explainConfigHome = "";
+
+beforeAll(async () => {
+  explainHome = await mkdtemp(join(tmpdir(), "reviewer-explain-home-"));
+  explainConfigHome = await mkdtemp(join(tmpdir(), "reviewer-explain-config-"));
+});
+
+afterAll(async () => {
+  await Promise.all([
+    rm(explainHome, { recursive: true, force: true }),
+    rm(explainConfigHome, { recursive: true, force: true }),
+  ]);
+});
+
+const explainEnv = (): Record<string, string> => ({
+  ...process.env,
+  HOME: explainHome,
+  XDG_CONFIG_HOME: explainConfigHome,
+});
 
 describe("explain CLI", () => {
   test("native inputs preserve evidence completeness without treating resources as shell commands", async () => {
@@ -19,6 +44,7 @@ describe("explain CLI", () => {
         stdin: new TextEncoder().encode(JSON.stringify(input)),
         stdout: "pipe",
         stderr: "pipe",
+        env: explainEnv(),
       });
       // Sequential: each case spawns a bun process, so running them one at a time keeps start-up load flat under CI.
       expect(await proc.exited).toBe(0);
@@ -41,6 +67,7 @@ describe("explain CLI", () => {
       ),
       stdout: "pipe",
       stderr: "pipe",
+      env: explainEnv(),
     });
     const exitCode = await proc.exited;
     const stdout = await new Response(proc.stdout).text();
@@ -65,6 +92,7 @@ describe("explain CLI", () => {
       ),
       stdout: "pipe",
       stderr: "pipe",
+      env: explainEnv(),
     });
     expect(await proc.exited).toBe(0);
     const parsed = JSON.parse(await new Response(proc.stdout).text());
@@ -79,6 +107,7 @@ describe("explain CLI", () => {
       stdin: new TextEncoder().encode("not json"),
       stdout: "pipe",
       stderr: "pipe",
+      env: explainEnv(),
     });
     const exitCode = await proc.exited;
     expect(exitCode).toBe(2);
@@ -91,6 +120,7 @@ describe("explain CLI", () => {
       stdin: new TextEncoder().encode(JSON.stringify({ foo: "bar" })),
       stdout: "pipe",
       stderr: "pipe",
+      env: explainEnv(),
     });
     const exitCode = await proc.exited;
     expect(exitCode).toBe(2);
@@ -105,6 +135,7 @@ describe("explain CLI", () => {
       ),
       stdout: "pipe",
       stderr: "pipe",
+      env: explainEnv(),
     });
     const exitCode = await proc.exited;
     const stdout = await new Response(proc.stdout).text();
@@ -150,6 +181,7 @@ describe("explain reads the stated workdir", () => {
       stdin: new TextEncoder().encode(JSON.stringify(input)),
       stdout: "pipe",
       stderr: "pipe",
+      env: explainEnv(),
     });
     expect(await proc.exited).toBe(0);
     const { capability } = JSON.parse(await new Response(proc.stdout).text());

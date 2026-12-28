@@ -20,6 +20,7 @@ import { hostCredentials, requestFailure } from "./system-one-bound.ts";
 import {
   type Fetch,
   genericEndpoint,
+  readKeyFile,
   withoutRedirects,
   withDataCollectionDeny,
   withUserAgent,
@@ -99,7 +100,9 @@ async function ask(input: {
 }
 
 /** The generic provider: its endpoint and key are chosen on each call, after
- *  the host lookup when the trusted file leaves either one unset. */
+ *  the host lookup when the trusted file leaves either one unset. `apiKeyFile`,
+ *  when set, wins over env and host settings and is validated once here (fail
+ *  closed) rather than on every call. */
 function genericInvoker(
   config: ReviewerConfig,
   generic: SystemOneProviderConfig,
@@ -109,6 +112,12 @@ function genericInvoker(
 ): SystemOneInvoke {
   const explicit =
     generic.apiKeyEnv !== undefined && generic.baseURL !== undefined;
+  // Resolve the apiKeyFile key once per invoker: fail closed here if the file
+  // is invalid, so a bad file fails fast and never leaks key material.
+  const keyFromFile =
+    generic.apiKeyFile === undefined
+      ? undefined
+      : readKeyFile(generic.apiKeyFile);
   return async (
     state: SystemOneState,
     signal: AbortSignal,
@@ -126,6 +135,7 @@ function genericInvoker(
       host,
       label: config.model,
       hostLookup: !explicit && resolveCredentials !== undefined,
+      keyFromFile,
     });
     const client = buildClient(
       config,
@@ -163,8 +173,22 @@ export function createSystemOneInvoker(
     );
   }
   const { keyEnv } = provider;
+  // `apiKeyFile` from the trusted `systemOneProvider` config overrides env for
+  // every route, including built-in ones, so the built-in OpenRouter route can
+  // read its key from a 0600 file instead of the process environment. Validated
+  // once here (fail closed): a bad file fails before any request and never
+  // leaks key material.
+  const keyFromFile =
+    config.systemOneProvider?.apiKeyFile === undefined
+      ? undefined
+      : readKeyFile(config.systemOneProvider.apiKeyFile);
   // Every built-in provider names its key variable.
-  const apiKey = keyEnv === undefined ? undefined : process.env[keyEnv]?.trim();
+  const apiKey =
+    keyFromFile !== undefined
+      ? keyFromFile
+      : keyEnv === undefined
+        ? undefined
+        : process.env[keyEnv]?.trim();
   if (!apiKey)
     throw new Error(
       `Missing ${keyEnv ?? "API key"} for System One reviewer ${config.model}`,

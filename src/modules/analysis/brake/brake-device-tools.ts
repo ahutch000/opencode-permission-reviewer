@@ -33,6 +33,18 @@ const DEVICE_TOOL_CHECKS = new Map<string, DeviceCheck>([
   ["shred", overwritesBlockOperand],
   ["wipefs", wipefsWipesSignatures],
   ["dd", ddWritesBlockDevice],
+  // fdisk: `-l` only lists partitions; anything else on a block device
+  // rewrites its partition table.
+  ["fdisk", fdiskDestroysDevice],
+  // LVM: initializing or removing physical/volume/logical devices.
+  ["pvcreate", overwritesBlockOperand],
+  ["pvremove", overwritesBlockOperand],
+  ["vgremove", overwritesBlockOperand],
+  ["lvremove", overwritesBlockOperand],
+  ["lvs", overwritesBlockOperand],
+  // cryptsetup: erase/decrypt/luksErase/open on a device destroys access to
+  // its data.
+  ["cryptsetup", cryptsetupDestroysDevice],
 ]);
 
 /**
@@ -48,7 +60,9 @@ export function commandDestroysDevice(
   command: readonly ShellToken[],
   redirections: readonly Redirection[],
 ): boolean {
-  const base = commandName(command);
+  const base = commandName(command)?.toLowerCase();
+  // Verbs are matched case-insensitively so `MKFS.EXT4` / `Fdisk` cannot slip
+  // through; paths stay case-sensitive, so only the verb is normalized.
   if (base === undefined) return false;
   // Command-string destructuring (`sh -c '… > /dev/sda'`, `script -c …`,
   // ssh remote commands) only surfaces inside the resolved effective
@@ -74,6 +88,29 @@ function deviceToolCheck(base: string): DeviceCheck | undefined {
   if (partition !== undefined)
     return (tool: DeviceCommand) => tool.targetsBlock && partition(tool.args);
   return DEVICE_TOOL_CHECKS.get(base);
+}
+
+/** fdisk: `-l` only lists partitions and is safe; anything else that touches
+ *  a block device rewrites its partition table. */
+function fdiskDestroysDevice(tool: DeviceCommand): boolean {
+  if (tool.args.some(({ value }) => value === "-l")) return false;
+  return tool.targetsBlock;
+}
+
+/** cryptsetup: `erase`, `luksErase`, `decrypt` and `open` on a device destroy
+ *  access to its data. Other cryptsetup subcommands are not flagged without a
+ *  destructive subcommand and a block-device target. */
+function cryptsetupDestroysDevice(tool: DeviceCommand): boolean {
+  if (!tool.targetsBlock) return false;
+  return tool.args.some(({ value }) => {
+    const sub = value.toLowerCase();
+    return (
+      sub === "erase" ||
+      sub === "lukserase" ||
+      sub === "decrypt" ||
+      sub === "open"
+    );
+  });
 }
 
 function overwritesBlockOperand(tool: DeviceCommand): boolean {

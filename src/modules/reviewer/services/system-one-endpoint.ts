@@ -1,8 +1,10 @@
 // Base URL and key for the generic System One provider, from the trusted config
 // and environment or from host provider settings. Errors name the setting to
 // fix and never carry a key. Also the fetch wrappers for System One requests.
+import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import type { TypeSafeClient } from "@typesafe-ai/sdk";
 import packageInfo from "../../../../package.json";
+import { O_NOFOLLOW, O_RDONLY } from "../../../utils/descriptor-io.ts";
 import type { SystemOneProviderConfig } from "../../../kernel/reviewer-config.ts";
 import { normalizeSystemOneBaseURL } from "../../config/models/system-one-provider-config.ts";
 import { shownKeyVariable } from "../../config/services/provider-loosening.ts";
@@ -23,13 +25,66 @@ export const resolveConfigReference = (
   return text;
 };
 
+/** Reads and validates the key held in the file named by `apiKeyFile`, fail
+ *  closed: the file must exist, be a regular file, and (off Windows) be
+ *  owner-only (mode & 0o077 === 0). The trimmed contents must be non-empty.
+ *  Errors name the setting and never the key material or file contents.
+ */
+export const readKeyFile = (apiKeyFile: string): string => {
+  let fd: number | undefined;
+  try {
+    // O_NOFOLLOW rejects a symlinked key file: fail closed before any stat or
+    // read of the target, so a symlink to a valid 0600 file is still rejected.
+    try {
+      fd = openSync(apiKeyFile, O_RDONLY | O_NOFOLLOW);
+    } catch {
+      throw new Error(
+        `Missing credentials for systemOneProvider.apiKeyFile: the file "${apiKeyFile}" does not exist or cannot be opened`,
+      );
+    }
+    const info = fstatSync(fd);
+    if (!info.isFile())
+      throw new Error(
+        `Missing credentials for systemOneProvider.apiKeyFile: "${apiKeyFile}" is not a regular file`,
+      );
+    if (process.platform !== "win32") {
+      const mode = info.mode & 0o777;
+      if ((mode & 0o077) !== 0)
+        throw new Error(
+          `Missing credentials for systemOneProvider.apiKeyFile: "${apiKeyFile}" must be owner-only (chmod 600); it is readable/writable by others`,
+        );
+    }
+    let text: string;
+    try {
+      text = readFileSync(fd, "utf8");
+    } catch {
+      throw new Error(
+        `Missing credentials for systemOneProvider.apiKeyFile: the file "${apiKeyFile}" could not be read`,
+      );
+    }
+    const key = text.trim();
+    if (key === "")
+      throw new Error(
+        `Missing credentials for systemOneProvider.apiKeyFile: "${apiKeyFile}" is empty; it must hold the API key`,
+      );
+    return key;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+};
+
 const resolveKey = (
   generic: SystemOneProviderConfig,
   host: ProviderCredentials | undefined,
+  /** Key pre-resolved from `systemOneProvider.apiKeyFile` (fail-closed at
+   *  invoker creation). When set it wins over env and host settings. */
+  keyFromFile: string | undefined,
 ): string | undefined =>
-  generic.apiKeyEnv === undefined
-    ? resolveConfigReference(host?.apiKey)
-    : process.env[generic.apiKeyEnv]?.trim() || undefined;
+  keyFromFile !== undefined
+    ? keyFromFile
+    : generic.apiKeyEnv === undefined
+      ? resolveConfigReference(host?.apiKey)
+      : process.env[generic.apiKeyEnv]?.trim() || undefined;
 
 const resolveBaseURL = (
   generic: SystemOneProviderConfig,
@@ -61,6 +116,8 @@ const missingKey = (
   label: string,
   hostLookup: boolean,
 ): string => {
+  if (generic.apiKeyFile !== undefined)
+    return `Missing credentials for ${label}: the file named by systemOneProvider.apiKeyFile could not be used (it must exist, be a regular file, and be owner-only on non-Windows)`;
   if (generic.apiKeyEnv !== undefined)
     return `Missing credentials for ${label}: the variable named by systemOneProvider.apiKeyEnv (${shownKeyVariable(generic.apiKeyEnv)}) is not set in the OpenCode server's environment`;
   if (hostLookup)
@@ -74,10 +131,13 @@ export const genericEndpoint = (input: {
   label: string;
   /** Whether the host's provider settings were looked up. */
   hostLookup?: boolean;
+  /** Key pre-resolved from `systemOneProvider.apiKeyFile` (fail-closed at
+   *  invoker creation). When set it wins over env and host settings. */
+  keyFromFile?: string | undefined;
 }): { baseURL: string; apiKey: string } => {
-  const { generic, host, label, hostLookup = false } = input;
+  const { generic, host, label, hostLookup = false, keyFromFile } = input;
   const baseURL = resolveBaseURL(generic, host, label, hostLookup);
-  const apiKey = resolveKey(generic, host);
+  const apiKey = resolveKey(generic, host, keyFromFile);
   if (apiKey === undefined)
     throw new Error(missingKey(generic, label, hostLookup));
   return { baseURL, apiKey };

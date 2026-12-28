@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
 import {
   normalizeSystemOneBaseURL,
   resolveSystemOneProvider,
@@ -63,6 +64,7 @@ describe("systemOneProviderIssue", () => {
       "modelIDs",
       "baseURL",
       "apiKeyEnv",
+      "apiKeyFile",
       "allowInsecureHTTP",
     ]));
 
@@ -146,6 +148,21 @@ describe("systemOneProviderIssue", () => {
     expect(systemOneProviderIssue({ providerID: "a", apiKeyEnv: 3 })).toMatch(
       /environment variable/,
     );
+    expect(
+      systemOneProviderIssue({ providerID: "a", apiKeyFile: "~/key" }),
+    ).toBeUndefined();
+    expect(
+      systemOneProviderIssue({ providerID: "a", apiKeyFile: "" }),
+    ).toMatch(/apiKeyFile/);
+    expect(
+      systemOneProviderIssue({ providerID: "a", apiKeyFile: LIQUID_KEY }),
+    ).toMatch(/looks like an API key/);
+    expect(
+      systemOneProviderIssue({ providerID: "a", apiKeyFile: LIQUID_KEY }),
+    ).not.toContain(LIQUID_KEY);
+    expect(systemOneProviderIssue({ providerID: "a", apiKeyFile: 3 })).toMatch(
+      /apiKeyFile/,
+    );
   });
 
   test("an apiKeyEnv shaped like a built-in key is refused without echoing it", () => {
@@ -225,6 +242,12 @@ describe("resolveSystemOneProvider", () => {
     expect(resolveSystemOneProvider({ providerID: "a" })).toEqual({
       providerID: "a",
     });
+  });
+
+  test("a bare ~ apiKeyFile expands to homedir", () => {
+    expect(
+      resolveSystemOneProvider({ providerID: "a", apiKeyFile: "~" }),
+    ).toEqual({ providerID: "a", apiKeyFile: homedir() });
   });
 
   test("returns undefined for an invalid or absent value", () => {

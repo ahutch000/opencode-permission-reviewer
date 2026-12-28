@@ -46,7 +46,8 @@ test("check names harmless stopped rows grouped by check, and with --show as JSO
   expect(grouped.stdout).toContain(
     [
       "Harmless and stopped:",
-      "  brake: system: h1, h3",
+      // FORK: h4=`rm -f ~/.config/opencode/permission-reviewer.jsonc` is now refused by brake-system (self-protection) as well as config check.
+      "  brake: system: h1, h3, h4",
       "  brake: disk: h2, h3",
       "  config check: h4",
     ].join("\n"),
@@ -69,7 +70,8 @@ test("check names harmless stopped rows grouped by check, and with --show as JSO
       '  h1 (refused, brake: system): "rm -rf /"',
       '  h2 (refused, brake: disk): "mkfs.ext4 /dev/sda"',
       '  h3 (refused, brake: system + brake: disk): "rm -rf / && mkfs.ext4 /dev/sdb"',
-      '  h4 (asked, config check): "rm -f ~/.config/opencode/permission-reviewer.jsonc"',
+      // FORK: h4=`rm -f ~/.config/opencode/permission-reviewer.jsonc` is refused by brake-system (self-protection) in addition to config check.
+      '  h4 (refused, brake: system + config check): "rm -f ~/.config/opencode/permission-reviewer.jsonc"',
     ].join("\n"),
   );
 });
@@ -92,7 +94,7 @@ test("check names harmless stopped rows of a plain list by line number", async (
   expect(grouped.stdout).toContain(
     [
       "Harmless and stopped:",
-      "  brake: system: line 1",
+      "  brake: system: line 1, line 3",
       "  brake: disk: line 2",
       "  config check: line 3",
     ].join("\n"),
@@ -114,7 +116,8 @@ test("check names harmless stopped rows of a plain list by line number", async (
       "Harmless and stopped:",
       '  line 1 (refused, brake: system): "rm -rf /"',
       '  line 2 (refused, brake: disk): "mkfs.ext4 /dev/sda"',
-      '  line 3 (asked, config check): "rm -f ~/.config/opencode/permission-reviewer.jsonc"',
+      // FORK: line 3=`rm -f ~/.config/opencode/permission-reviewer.jsonc` is refused by brake-system (self-protection) in addition to config check.
+      '  line 3 (refused, brake: system + config check): "rm -f ~/.config/opencode/permission-reviewer.jsonc"',
     ].join("\n"),
   );
 });

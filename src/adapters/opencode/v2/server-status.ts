@@ -92,51 +92,162 @@ function statusHandlers(state: ServerState): RpcHandlers<typeof ReviewerRpc> {
 }
 
 // --- Permission Guard fork patch (see ADAPTATIONS.md) ---
-// Per-session Restricted/Unrestricted mode, toggled only by the user via
+// Per-session review/unrestricted/isolated mode, toggled only by the user via
 // the companion GUI's RPC. In-memory only: the model can never change it,
-// and a reload resets every session to Restricted (the safe default).
+// and a reload resets every session to review (the safe default).
+export type GuardMode = "review" | "unrestricted" | "isolated";
+
+/** A session that stays unrestricted or isolated without being re-confirmed
+ *  expires back to review (the safe default) after this. */
+export const GUARD_MODE_EXPIRY_MS = 30 * 60 * 1000;
+
+interface GuardStateEntry {
+  mode: GuardMode;
+  setAt: number;
+}
+
 const guardStateMap = ((globalThis as {
-  __permissionGuardState?: Map<string, boolean>;
-}).__permissionGuardState ??= new Map<string, boolean>());
+  __permissionGuardState?: Map<string, GuardStateEntry>;
+}).__permissionGuardState ??= new Map<string, GuardStateEntry>());
+
+/** Filled by `registerStatusRpc`: the guard RPC's event stream, so `guardMode`
+ *  can announce expiry even though it is a plain module function. */
+let guardEvents:
+  | RpcRegistration<typeof GuardModeRpc>["events"]
+  | undefined;
+/** Filled by `registerStatusRpc`: the server logger used for the expiry line. */
+let guardLog: ((message: string, details?: unknown) => void) | undefined;
+
+/** Proactive expiry sweep: expires stale non-review guard entries so a
+ *  session never stays unrestricted/isolated past GUARD_MODE_EXPIRY_MS even
+ *  if guardMode is never called for it. A globalThis-guarded singleton
+ *  interval (60s, unref'd) is started once across all registrations and is
+ *  never stacked. */
+let guardSweep: ReturnType<typeof setInterval> | undefined;
+
+function startGuardSweep(): void {
+  if (guardSweep !== undefined) return;
+  guardSweep = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of guardStateMap.entries()) {
+      if (entry === undefined || entry.mode === "review") continue;
+      if (now - entry.setAt > GUARD_MODE_EXPIRY_MS) {
+        expireGuardEntry(key, key, now);
+      }
+    }
+  }, 60_000);
+  guardSweep.unref?.();
+}
 
 const guardStateKey = (sessionID: unknown): string =>
   typeof sessionID === "string" && sessionID !== ""
     ? sessionID.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 128)
     : "";
 
+function expireGuardEntry(
+  key: string,
+  sessionID: string,
+  now: number,
+): void {
+  guardStateMap.set(key, { mode: "review", setAt: now });
+  try {
+    if (guardEvents !== undefined)
+      void guardEvents
+        .emit("modeChanged", {
+          sessionID,
+          mode: "review",
+          unrestricted: false,
+          expired: true,
+        })
+        .catch(() => undefined);
+  } catch {
+    // The expiry notice is best-effort: a dead GUI must not refuse a session.
+  }
+  guardLog?.("guard state expired", { sessionID });
+}
+
+/** The session mode the user picked in the GUI (default: review). An
+ *  unrestricted or isolated entry older than GUARD_MODE_EXPIRY_MS expires to
+ *  review and announces it through the guard RPC. A raw string entry (legacy
+ *  shape, pre-expiry reloads) is treated as just set. */
+export function guardMode(sessionID: string): GuardMode {
+  const key = guardStateKey(sessionID);
+  const entry = guardStateMap.get(key);
+  if (entry === undefined) return "review";
+  // Legacy pre-expiry shape: a raw string is treated as just set and
+  // converted in place so it can expire like any other entry.
+  if (typeof entry === "string") {
+    const mode = entry;
+    guardStateMap.set(key, { mode, setAt: Date.now() });
+    return mode;
+  }
+  // Legacy non-object entries (boolean, number, etc.) are unknown: review.
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return "review";
+  }
+  const now = Date.now();
+  if (entry.mode !== "review" && now - entry.setAt > GUARD_MODE_EXPIRY_MS) {
+    expireGuardEntry(key, sessionID, now);
+    return "review";
+  }
+  return entry.mode;
+}
+
 /** True when the user marked this session unrestricted in the GUI. */
 export function isGuardUnrestricted(sessionID: string): boolean {
-  return guardStateMap.get(guardStateKey(sessionID)) === true;
+  return guardMode(sessionID) === "unrestricted";
 }
+
+/** True when the user marked this session isolated (bwrap) in the GUI. */
+export function isGuardIsolated(sessionID: string): boolean {
+  return guardMode(sessionID) === "isolated";
+}
+
+const isGuardMode = (value: unknown): value is GuardMode =>
+  value === "review" || value === "unrestricted" || value === "isolated";
 
 const guardInputString = (input: unknown, field: string): string => {
   const value = (input as Record<string, unknown> | null)?.[field];
   return typeof value === "string" ? value : "";
 };
 
-function guardModeHandlers(
-  registrationRef: { current?: RpcRegistration<typeof GuardModeRpc> },
-): RpcHandlers<typeof GuardModeRpc> {
+function guardModeHandlers(): RpcHandlers<typeof GuardModeRpc> {
   return {
-    getState: async (input: unknown) => ({
-      unrestricted: isGuardUnrestricted(guardInputString(input, "sessionID")),
-    }),
+    getState: async (input: unknown) => {
+      // Answering reconciles the GUI: expiry is applied before replying.
+      const mode = guardMode(guardInputString(input, "sessionID"));
+      return { mode, unrestricted: mode === "unrestricted" };
+    },
     setMode: async (input: unknown) => {
-      const unrestricted =
-        (input as Record<string, unknown> | null)?.unrestricted === true;
+      const record = input as Record<string, unknown> | null;
+      const mode: GuardMode = isGuardMode(record?.mode)
+        ? record.mode
+        : record?.unrestricted === true
+          ? "unrestricted"
+          : "review";
       const key = guardStateKey(guardInputString(input, "sessionID"));
-      if (key) {
-        guardStateMap.set(key, unrestricted);
+      if (!key) return { mode: "review" as GuardMode, unrestricted: false };
+      // Only refresh setAt (and re-announce) when the mode actually changes;
+      // re-asserting the same mode keeps its existing timestamp.
+      const existing = guardStateMap.get(key);
+      const changed = existing === undefined || existing.mode !== mode;
+      if (changed) {
+        guardStateMap.set(key, { mode, setAt: Date.now() });
         if (guardStateMap.size > 500) {
           const oldest = guardStateMap.keys().next().value;
           if (oldest !== undefined) guardStateMap.delete(oldest);
         }
+        try {
+          await guardEvents?.emit("modeChanged", {
+            sessionID: guardInputString(input, "sessionID"),
+            mode,
+            unrestricted: mode === "unrestricted",
+          });
+        } catch {
+          // The mode notice is best-effort.
+        }
       }
-      await registrationRef.current?.events.emit("modeChanged", {
-        sessionID: guardInputString(input, "sessionID"),
-        unrestricted,
-      });
-      return { unrestricted };
+      return { mode, unrestricted: mode === "unrestricted" };
     },
   };
 }
@@ -148,12 +259,13 @@ export async function registerStatusRpc(
   // Registered first: the host keys registrations by protocol id, and the
   // reviewer's own RPC below must remain the primary registration.
   try {
-    const guardRef: { current?: RpcRegistration<typeof GuardModeRpc> } = {};
     const guardRpc = await state.ctx.rpc.register(
       GuardModeRpc,
-      guardModeHandlers(guardRef),
+      guardModeHandlers(),
     );
-    guardRef.current = guardRpc;
+    guardEvents = guardRpc.events;
+    guardLog = state.log;
+    startGuardSweep();
     state.registrations.push(guardRpc);
   } catch (error) {
     state.log("permission-guard RPC registration failed", String(error));

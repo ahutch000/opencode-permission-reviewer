@@ -8,7 +8,7 @@ import { operatorChars, type ShellToken } from "../shell/shell-token.ts";
  * like `dd … of=/dev/null` or `shred /dev/shm/scratch`.
  */
 const BLOCK_DEVICE_RE =
-  /^\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|loop|md|dm-|zram|drbd|bcache|mapper\/|disk\/by-)/;
+  /^\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|loop|md|dm-|zram|drbd|bcache|mapper\/|disk\/by-|\*+)/;
 
 const WRITE_OPERATORS = new Set([">", ">>", ">|", "&>", "&>>", "<>"]);
 

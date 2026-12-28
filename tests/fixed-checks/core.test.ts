@@ -40,10 +40,11 @@ const cases: [string, string, Outcome, CheckName[]][] = [
     ["brake-limit"],
   ],
   [
+    // FORK: `rm -f ~/.config/opencode/permission-reviewer.jsonc` is now refused by brake-system (self-protection) in addition to config check.
     "a config check",
     "rm -f ~/.config/opencode/permission-reviewer.jsonc",
-    "asked",
-    ["config-check"],
+    "refused",
+    ["brake-system", "config-check"],
   ],
   [
     "2,050 here-documents with backticks",

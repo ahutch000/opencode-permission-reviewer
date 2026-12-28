@@ -64,7 +64,7 @@ export const PINNED_BLOBS = {
   "src/modules/config/models/openrouter-response.ts":
     "f6f3aebbe572b086c6516f8b4aedc3b0f515887a",
   "src/modules/config/models/system-one-provider-config.ts":
-    "24b6e1d3f1c332eaf1671519851131fed48f17ba",
+    "e1e779fa42b7dd3caed257ec0535cf7ce2d84e41",
   "src/modules/config/models/system-one-providers.ts":
     "2313c78aa6b0109d0f29bd66b5040d70a023c249",
   "src/modules/decision/decision.ts":
@@ -189,15 +189,15 @@ export const PINNED_BLOBS = {
   "src/modules/analysis/brake/brake-rm-flags.ts":
     "b57c33d21191629ac9203a5256263644644a544b",
   "src/modules/analysis/brake/brake-root-target.ts":
-    "3b2933334de666b84f9ed84a37fdc09abb38d65f",
+    "4033f68e25091fc949d3764df27ce6cf38e12450",
   "src/modules/analysis/brake/brake-root-rm.ts":
-    "94b5acccb5f35f72c9ab88a2718810c4694d97f4",
+    "996d807888bc02a4d35be7591681818f96f03fd8",
   "src/modules/analysis/brake/brake-find-root.ts":
     "c24c1a66c11a9f304f29fab77beb2730b5e8443c",
   "src/modules/analysis/brake/brake-find-exec.ts":
     "6cd05af2971222dff8b29adf815dc040e2aac921",
   "src/modules/analysis/brake/brake-block-device.ts":
-    "300e92f32ec8fb54c6d52e1ab4b101a191e217b4",
+    "8d1f9bfddbbd2565b76163d95812f9a98f175d73",
   "src/modules/analysis/brake/brake-device-copy.ts":
     "da74d513dd902c339c7086c7eb7a245afe78c4d0",
   "src/modules/analysis/brake/brake-partition-tools.ts":
@@ -207,7 +207,7 @@ export const PINNED_BLOBS = {
   "src/modules/analysis/brake/brake-format-tools.ts":
     "b99cae08bd283705c8990c6e758001854ac539c5",
   "src/modules/analysis/brake/brake-device-tools.ts":
-    "d12742dc6f499fbf6097ac72f8e679ec7057e32f",
+    "e922d045bb17b8cb51889b184b48aabcc0f506a7",
   "src/modules/analysis/brake/brake-network-export.ts":
     "0d250cd4b59e30e84633c95ca6e8c4826a9977b0",
   "src/modules/analysis/brake/brake-transfer-options.ts":
@@ -452,7 +452,7 @@ export const PINNED_BLOBS = {
   "src/modules/analysis/capability/download-writes.ts":
     "a6a8ddebdfdedbf874ce23c2b3d22e1a9695b774",
   "src/modules/analysis/brake/brake-detectors.ts":
-    "46f68058b292dd8b8f803a0cc34f50dc61c24555",
+    "a1c84856ff738906c528bfa6909d53e0b5307024",
   "src/modules/analysis/brake/brake-dot-or-brace-tables.ts":
     "4b9df5b41c66b7ae8d65c62991788e92fb9f6989",
   "src/modules/analysis/brake/brake-dot-or-brace.ts":

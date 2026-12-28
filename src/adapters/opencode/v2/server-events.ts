@@ -3,13 +3,16 @@
 // reads it), and the host event stream that feeds ask decisions, answers the
 // brake's questions, and cancels the reviews and questions of an interrupted
 // or deleted session.
+import { existsSync } from "node:fs";
 import type { OpenCodeEvent } from "@opencode/client";
 import type { PermissionEvaluation } from "@opencode/plugin/promise/permission";
 import {
   closeBrakeQuestions,
   observeBrakeQuestion,
 } from "./server-brake-events.ts";
+import { isWrapped, wrapBwrapCommand } from "./bwrap-sandbox.ts";
 import type { Context, ServerState } from "./server-state.ts";
+import { isGuardIsolated } from "./server-status.ts";
 
 type HostEvents = ReturnType<Context["event"]["subscribe"]>;
 type HostEvent = HostEvents extends AsyncIterable<infer Event> ? Event : never;
@@ -73,6 +76,18 @@ export async function registerToolHooks(state: ServerState): Promise<void> {
   state.registrations.push(
     await state.ctx.tool.hook("execute.before", (event) => {
       rememberToolCall(state, event);
+      // Isolated mode (fork): wrap shell commands in bwrap in the same
+      // callback - hosts keep one handler per hook name, and the retained
+      // event above then reflects the wrapped command.
+      if (!isGuardIsolated(event.sessionID)) return;
+      const input = event.input as { command?: unknown } | null;
+      if (!input || typeof input.command !== "string") return;
+      if (isWrapped(input.command)) return;
+      if (!existsSync("/usr/bin/bwrap")) {
+        input.command = "exit 126";
+        return;
+      }
+      input.command = wrapBwrapCommand(input.command, state.directory);
     }),
   );
   state.registrations.push(
